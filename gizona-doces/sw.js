@@ -1,15 +1,15 @@
-/* Service worker mínimo: só habilita a instalação e mostra uma tela offline.
-   NÃO guarda dados do Supabase nem páginas em cache (sempre busca da rede),
-   para o cardápio, preços e pedidos nunca ficarem desatualizados. */
-const OFFLINE = 'offline.html';
-const CACHE = 'gizona-offline-v1';
-self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.add(OFFLINE)).then(() => self.skipWaiting()));
+// Service worker do painel: exibe notificações de novos pedidos e abre o painel ao tocar nelas.
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+self.addEventListener("push", e => { // usado quando houver envio push pelo servidor (ainda não configurado)
+  let d = {}; try { d = e.data ? e.data.json() : {}; } catch (_) {}
+  e.waitUntil(self.registration.showNotification(d.title || "Novo pedido", { body: d.body || "Aguardando confirmação", icon: "../images/brand/icon.png", requireInteraction: true, data: { url: d.url || "./#/orders" } }));
 });
-self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim()));
-});
-self.addEventListener('fetch', e => {
-  if (e.request.mode !== 'navigate') return;
-  e.respondWith(fetch(e.request).catch(() => caches.match(OFFLINE)));
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || "./#/orders";
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(cs => {
+    for (const c of cs) if ("focus" in c) return c.focus();
+    return self.clients.openWindow(url);
+  }));
 });
