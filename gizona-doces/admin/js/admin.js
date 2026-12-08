@@ -402,8 +402,8 @@ async function loadDashboard(main) {
           <div class="dash-row" style="align-items:flex-start">
             <div style="flex:1">
               <div style="color:var(--pink);font-size:11px;font-weight:700">${o.order_number}</div>
-              <div style="font-size:13px">${o.customer_name}</div>
-              <div style="color:var(--muted);font-size:11.5px">${o.customer_email || o.customer_phone || ""}</div>
+              <div style="font-size:13px">${escapeHtml(o.customer_name)}</div>
+              <div style="color:var(--muted);font-size:11.5px">${escapeHtml(o.customer_email || o.customer_phone || "")}</div>
             </div>
             <div style="text-align:right">
               <div style="color:var(--pink);font-weight:700;font-size:13px">${fmt(Number(o.total) + Number(o.delivery_fee || 0))}</div>
@@ -494,12 +494,12 @@ function renderOrdersTable(main) {
                 <td>${o.order_date_key ? new Date(o.order_date_key + "T00:00:00").toLocaleDateString("pt-BR") : "—"}</td>
                 <td>${o.order_number}</td>
                 <td>
-                  ${o.customer_name}<br><small style="color:var(--muted)">${o.customer_phone}</small>
+                  ${escapeHtml(o.customer_name)}<br><small style="color:var(--muted)">${escapeHtml(o.customer_phone)}</small>
                   ${(o.order_type || "encomenda") === "encomenda" && o.event_date ? `<br><small style="color:var(--pink)">Evento: ${new Date(o.event_date + "T00:00:00").toLocaleDateString("pt-BR")}</small>` : ""}
                   ${o.coupon_code ? `<br><small style="color:#1F8A4C">Cupom ${o.coupon_code}: -${fmt(Number(o.discount_amount || 0))}</small>` : ""}
                   ${Number(o.delivery_fee) > 0 ? `<br><small style="color:var(--muted)">Frete: ${fmt(Number(o.delivery_fee))}</small>` : ""}
                   ${orderExtrasHtml(o)}
-                  ${(o.order_type === "delivery" && Array.isArray(o.items)) ? `<br><small style="color:var(--muted)">${o.items.map(i => `${i.quantity}x ${i.product_name}`).join(", ")}</small>` : ""}
+                  ${(o.order_type === "delivery" && Array.isArray(o.items)) ? `<br><small style="color:var(--muted)">${o.items.map(i => `${i.quantity}x ${escapeHtml(i.product_name)}`).join(", ")}</small>` : ""}
                 </td>
                 <td><span class="badge-status ${(o.order_type || "encomenda") === "delivery" ? "production" : "confirmed"}">${(o.order_type || "encomenda") === "delivery" ? "Delivery" : "Encomenda"}</span></td>
                 <td><span class="badge-status ${o.origin === "manual" ? "pending" : "confirmed"}">${o.origin === "manual" ? "Manual" : "Site"}</span></td>
@@ -693,7 +693,7 @@ function orderFormFields(o) {
         <div id="ofExtras">${orderExtrasList(o).map(e => ofExtraRow(e.description, e.amount)).join("")}</div>
         <button type="button" class="btn btn-outline btn-sm" onclick="addOrderExtra()">+ Adicionar adicional</button>
       </div>
-      <label>Observação do frete/desconto (opcional)<input type="text" id="ofAdjustmentNote" value="${o.adjustment_note || ""}" placeholder="Ex: Frete combinado por fora"></label>
+      <label>Observação do frete/desconto (opcional)<input type="text" id="ofAdjustmentNote" value="${escapeHtml(o.adjustment_note || "")}" placeholder="Ex: Frete combinado por fora"></label>
       ${ob.legacyWarn ? `<p class="hint span-2" style="color:#B77B00">⚠️ Este pedido tem um ajuste antigo de ${fmt(ob.legacyAdj)} (campo “ajuste frete/desconto” que não existe mais) e o valor foi mantido nos produtos. Confira: se foi frete, informe no campo Frete e reduza o valor dos produtos em ${fmt(ob.legacyAdj)}; se foi desconto, o valor dos produtos deve ser o preço cheio.</p>` : ""}
       <div class="span-2" id="ofSummary"></div>
       <input type="hidden" id="ofTotal" value="">
@@ -715,7 +715,7 @@ function orderFormFields(o) {
         </select>
       </label>
       <label>Valor pagamento 2 (R$)<input type="number" step="0.01" id="ofPay2Amount" value="${o.payment_amount_2 || ""}"></label>
-      <label class="span-2">Observação<input type="text" id="ofObs" value="${o.observations || ""}"></label>
+      <label class="span-2">Observação<input type="text" id="ofObs" value="${escapeHtml(o.observations || "")}"></label>
     </div>
     <p class="hint" id="ofPaySumHint" style="margin-top:8px"></p>
   `;
@@ -749,7 +749,7 @@ function onOrderTypeChange(existing) {
   box.dataset.ready = "1";
   if (existing && Array.isArray(existing.items) && existing.items.length) {
     box.innerHTML = `<p class="hint"><strong>Produtos do pedido</strong> (para alterar os itens, exclua e lance de novo — o estoque é controlado por eles):</p>` +
-      existing.items.map(i => `<div>${i.quantity}x ${i.product_name} — ${fmt(i.subtotal || i.quantity * i.unit_price)}</div>`).join("");
+      existing.items.map(i => `<div>${i.quantity}x ${escapeHtml(i.product_name)} — ${fmt(i.subtotal || i.quantity * i.unit_price)}</div>`).join("");
     return;
   }
   if (!(admin.data.dProducts || []).length) { box.innerHTML = `<p class="hint">Cadastre antes os produtos em Produtos → Delivery.</p>`; return; }
@@ -1709,7 +1709,7 @@ async function saveCustomerProfile(id) {
 
 async function deleteCustomer(id) {
   const c = admin.data.allCustomers.find(x => x.id === id); if (!c) return;
-  if (!confirm(`Excluir o cadastro de "${c.full_name}"?\n\nOs pontos e o histórico de pontos dele serão apagados. Os pedidos continuam salvos, apenas sem vínculo com o cadastro. Esta ação não pode ser desfeita.`)) return;
+  if (!confirm(`Excluir o cadastro de "${escapeHtml(c.full_name)}"?\n\nOs pontos e o histórico de pontos dele serão apagados. Os pedidos continuam salvos, apenas sem vínculo com o cadastro. Esta ação não pode ser desfeita.`)) return;
   if (!confirm("Confirma a exclusão definitiva deste cliente?")) return;
   const { error } = await sb.from("customers").delete().eq("id", id);
   if (error) { console.error(error); alert("Não foi possível excluir: " + (error.message || "")); return; }
@@ -3905,14 +3905,14 @@ function renderLoyaltyTable(main) {
             <tbody>
               ${rows.map(r => `
                 <tr>
-                  <td><strong>${r.customer.full_name}</strong></td>
+                  <td><strong>${escapeHtml(r.customer.full_name)}</strong></td>
 
                   <td>
-                    ${r.customer.email || "—"}
+                    ${escapeHtml(r.customer.email || "—")}
                   </td>
 
                   <td>
-                    ${r.customer.phone || "—"}
+                    ${escapeHtml(r.customer.phone || "—")}
                   </td>
 
                   <td>
@@ -5101,7 +5101,7 @@ async function pollNewOrders(silent) {
         playNewOrderBeep();
         const o = fresh[0];
         notifyDevice(fresh.length === 1 ? `Novo pedido ${o.order_number}` : `${fresh.length} novos pedidos`,
-          fresh.length === 1 ? `${o.customer_name} — recebido às ${new Date(o.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "Aguardando confirmação", "gz-new-order");
+          fresh.length === 1 ? `${escapeHtml(o.customer_name)} — recebido às ${new Date(o.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "Aguardando confirmação", "gz-new-order");
       }
     }
   }

@@ -41,8 +41,8 @@ function renderLoyaltyTable(main) {
       <div class="admin-card lp-card">
         <div class="lp-head">
           <div>
-            <div class="lp-name">${r.customer.full_name || "—"}</div>
-            <div class="lp-sub">${r.customer.email || r.customer.phone || "—"}</div>
+            <div class="lp-name">${escapeHtml(r.customer.full_name || "—")}</div>
+            <div class="lp-sub">${escapeHtml(r.customer.email || r.customer.phone || "—")}</div>
             <div class="lp-sub">${r.completed} pedido${r.completed === 1 ? "" : "s"} concluído${r.completed === 1 ? "" : "s"}</div>
           </div>
           <div class="lp-actions">
@@ -83,7 +83,7 @@ function openLoyaltyEdit(customerId) {
   if (!r) return;
   document.getElementById("loyaltyFormArea").innerHTML = `
     <div class="admin-card">
-      <h2>Editar ${r.customer.full_name || "cliente"}</h2>
+      <h2>Editar ${escapeHtml(r.customer.full_name || "cliente")}</h2>
       <div class="form-grid">
         <label>Pontos<input type="number" min="0" step="1" id="lfPoints" value="${r.points}"></label>
         <label>Pedidos concluídos<input type="number" min="0" step="1" id="lfOrders" value="${r.completed}"></label>
