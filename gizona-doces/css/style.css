@@ -426,3 +426,10 @@ button.pc-thumb{border:0;padding:0;background:none;cursor:zoom-in;display:block;
 .loy-rules p{margin:0 0 10px;font-size:14px;line-height:1.55;color:var(--ink);}
 .loy-rules strong{color:var(--pink-dark,#C42B63);}
 .loy-rules .loy-important{background:var(--pink-soft,#FFF0F5);border-radius:14px;padding:10px 12px;margin:0;font-size:13.5px;}
+
+/* Delivery: preço promocional */
+.pc-price-wrap{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;padding-top:6px;border-top:1px dashed var(--border)}
+.pc-price-wrap .pc-price{padding-top:0;border-top:0}
+.pc-price-old{font-size:12px;font-weight:600;color:var(--muted);text-decoration:line-through;text-decoration-thickness:1.5px}
+.pc-price-promo{font-size:21px;font-weight:900;color:var(--pink-dark)}
+.pc-promo-tag{flex-basis:100%;width:fit-content;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#fff;background:var(--pink);padding:2px 8px;border-radius:99px}

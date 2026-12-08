@@ -498,6 +498,7 @@ function renderOrdersTable(main) {
                   ${(o.order_type || "encomenda") === "encomenda" && o.event_date ? `<br><small style="color:var(--pink)">Evento: ${new Date(o.event_date + "T00:00:00").toLocaleDateString("pt-BR")}</small>` : ""}
                   ${o.coupon_code ? `<br><small style="color:#1F8A4C">Cupom ${o.coupon_code}: -${fmt(Number(o.discount_amount || 0))}</small>` : ""}
                   ${Number(o.delivery_fee) > 0 ? `<br><small style="color:var(--muted)">Frete: ${fmt(Number(o.delivery_fee))}</small>` : ""}
+                  ${orderExtrasHtml(o)}
                   ${(o.order_type === "delivery" && Array.isArray(o.items)) ? `<br><small style="color:var(--muted)">${o.items.map(i => `${i.quantity}x ${i.product_name}`).join(", ")}</small>` : ""}
                 </td>
                 <td><span class="badge-status ${(o.order_type || "encomenda") === "delivery" ? "production" : "confirmed"}">${(o.order_type || "encomenda") === "delivery" ? "Delivery" : "Encomenda"}</span></td>
@@ -583,6 +584,28 @@ function pendingAmount(o) {
   return t;
 }
 
+/* adicionais do pedido (só admin): [{description, amount}] guardados em orders.extras */
+function orderExtrasList(o) { return Array.isArray(o && o.extras) ? o.extras.filter(e => e && (Number(e.amount) > 0 || e.description)) : []; }
+function orderExtrasSum(o) { return Number(orderExtrasList(o).reduce((t, e) => t + (Number(e.amount) || 0), 0).toFixed(2)); }
+function ofExtraRow(desc, amount) {
+  return `<div class="of-extra-row"><input type="text" class="of-extra-desc" placeholder="Descrição (ex: Topper de bolo personalizado)" value="${escapeHtml(desc || "")}" oninput="recalcOrderTotal()"><input type="number" class="of-extra-val" step="0.01" min="0" placeholder="Valor R$" value="${amount || ""}" oninput="recalcOrderTotal()"><button type="button" class="btn btn-danger btn-sm" title="Excluir adicional" onclick="this.parentElement.remove();recalcOrderTotal()">✕</button></div>`;
+}
+function addOrderExtra(desc, amount) {
+  const box = document.getElementById("ofExtras"); if (!box) return;
+  box.insertAdjacentHTML("beforeend", ofExtraRow(desc, amount));
+  if (desc === undefined) { const r = box.querySelectorAll(".of-extra-desc"); r[r.length - 1].focus(); }
+  recalcOrderTotal();
+}
+function collectOrderExtras() {
+  return [...document.querySelectorAll("#ofExtras .of-extra-row")].map(r => ({
+    description: r.querySelector(".of-extra-desc").value.trim(),
+    amount: Math.round((Number(r.querySelector(".of-extra-val").value) || 0) * 100) / 100
+  })).filter(e => e.description || e.amount);
+}
+function orderExtrasHtml(o) {
+  return orderExtrasList(o).map(e => `<br><small style="color:#7a4b00">+ ${escapeHtml(e.description || "Adicional")}: ${fmt(Number(e.amount) || 0)}</small>`).join("");
+}
+
 /* valores do pedido para o formulário: produtos, frete e desconto separados */
 function orderMoneyParts(o) {
   const adj = Number(o.adjustment_amount || 0);
@@ -590,7 +613,7 @@ function orderMoneyParts(o) {
   let base = 0, desconto = Number(o.discount_amount || 0), frete = Number(o.delivery_fee || 0);
   if (o.id) {
     if (o.subtotal != null) base = Number(o.subtotal);
-    else { base = Number(o.total || 0) - adj; if (adj < 0) desconto += -adj; }
+    else { base = Number(o.total || 0) - adj - orderExtrasSum(o); if (adj < 0) desconto += -adj; }
   }
   if (legacy && adj > 0) base = Number(o.total || 0); // ajuste positivo antigo: não classifica sozinho
   return { base: Number(base.toFixed(2)), desconto, frete, legacyWarn: legacy && adj > 0 && !frete && !desconto, legacyAdj: adj };
@@ -665,6 +688,11 @@ function orderFormFields(o) {
       <label>Valor dos produtos (R$)<input type="number" step="0.01" min="0" id="ofBaseTotal" value="${ob.base || ""}" placeholder="0,00" oninput="recalcOrderTotal()"></label>
       <label>Frete (R$)<input type="number" step="0.01" min="0" id="ofFrete" value="${ob.frete || ""}" placeholder="0,00" oninput="recalcOrderTotal()"></label>
       <label>Desconto sobre os produtos (R$)<input type="number" step="0.01" min="0" id="ofDesconto" value="${ob.desconto || ""}" placeholder="0,00" oninput="recalcOrderTotal()"></label>
+      <div class="span-2 of-extras-box">
+        <p class="hint" style="margin:0 0 6px"><strong>Adicionais do pedido</strong> (uso interno — o cliente não vê). Cada adicional entra à parte, com descrição e valor.</p>
+        <div id="ofExtras">${orderExtrasList(o).map(e => ofExtraRow(e.description, e.amount)).join("")}</div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="addOrderExtra()">+ Adicionar adicional</button>
+      </div>
       <label>Observação do frete/desconto (opcional)<input type="text" id="ofAdjustmentNote" value="${o.adjustment_note || ""}" placeholder="Ex: Frete combinado por fora"></label>
       ${ob.legacyWarn ? `<p class="hint span-2" style="color:#B77B00">⚠️ Este pedido tem um ajuste antigo de ${fmt(ob.legacyAdj)} (campo “ajuste frete/desconto” que não existe mais) e o valor foi mantido nos produtos. Confira: se foi frete, informe no campo Frete e reduza o valor dos produtos em ${fmt(ob.legacyAdj)}; se foi desconto, o valor dos produtos deve ser o preço cheio.</p>` : ""}
       <div class="span-2" id="ofSummary"></div>
@@ -800,8 +828,10 @@ function orderTotalsFromForm() {
   const n = id => { const el = document.getElementById(id); return Math.max(Number(el && el.value) || 0, 0); };
   const base = n("ofBaseTotal"), frete = n("ofFrete");
   const desconto = Math.min(n("ofDesconto"), base);
-  const vendas = Number((base - desconto).toFixed(2));
-  return { base, desconto, frete, vendas, grand: Number((vendas + frete).toFixed(2)) };
+  const extras = collectOrderExtras();
+  const extrasTotal = Number(extras.reduce((t, e) => t + e.amount, 0).toFixed(2));
+  const vendas = Number((base - desconto + extrasTotal).toFixed(2));
+  return { base, desconto, frete, extras, extrasTotal, vendas, grand: Number((vendas + frete).toFixed(2)) };
 }
 function recalcOrderTotal() {
   const t = orderTotalsFromForm();
@@ -810,6 +840,7 @@ function recalcOrderTotal() {
   if (box) box.innerHTML = `<div class="callout" style="margin:0">
     Produtos: <strong>${fmt(t.base)}</strong><br>
     Desconto: <strong>− ${fmt(t.desconto)}</strong><br>
+    ${t.extras.map(e => `Adicional — ${escapeHtml(e.description || "sem descrição")}: <strong>+ ${fmt(e.amount)}</strong><br>`).join("")}
     Total de vendas: <strong>${fmt(t.vendas)}</strong><br>
     Total de frete: <strong>${fmt(t.frete)}</strong><br>
     <span style="font-size:15px">Total do pedido: <strong style="color:var(--pink)">${fmt(t.grand)}</strong></span></div>`;
@@ -870,7 +901,8 @@ async function saveManualOrder() {
     event_date: document.getElementById("ofEventDate").value || null,
     items: isDelivery ? dItems : eItems,
     subtotal: mt.base, discount_amount: mt.desconto, delivery_fee: mt.frete,
-    total: mt.vendas, // total de vendas (produtos − desconto), sem frete
+    total: mt.vendas, // total de vendas (produtos − desconto + adicionais), sem frete
+    extras: mt.extras,
     adjustment_amount: 0,
     adjustment_note: document.getElementById("ofAdjustmentNote").value.trim() || null,
     status: document.getElementById("ofStatus").value,
@@ -880,9 +912,11 @@ async function saveManualOrder() {
     payment_amount_2: Number(document.getElementById("ofPay2Amount").value) || null,
     observations: document.getElementById("ofObs").value.trim() || null,
   };
+  if (!payload.extras.length) delete payload.extras; // sem adicionais: não exige a coluna nova
   const { data: created, error } = await sb.from("orders").insert(payload).select().single();
   if (error) {
     console.error(error);
+    if (/extras/.test(error.message || "")) { alert("Rode o script add_melhorias_v3.sql no Supabase (coluna dos adicionais) e tente de novo."); return; }
     alert(/Estoque insuficiente/i.test(error.message || "") ? "Estoque insuficiente para um dos produtos. Registre uma nova leva no Estoque de Produtos." : "Não foi possível salvar o pedido: " + (error.message || "") + (/indispon|batch_item|request_id/i.test(error.message || "") ? "\n\nRode o script fix_delivery_venda_manual.sql no Supabase." : ""));
     return;
   }
@@ -924,7 +958,8 @@ async function saveOrderEdit(id) {
     order_date: document.getElementById("ofOrderDate").value || null,
     event_date: document.getElementById("ofEventDate").value || null,
     subtotal: mt.base, discount_amount: mt.desconto, delivery_fee: mt.frete,
-    total: mt.vendas, // total de vendas (produtos − desconto), sem frete
+    total: mt.vendas, // total de vendas (produtos − desconto + adicionais), sem frete
+    extras: mt.extras,
     adjustment_amount: 0,
     adjustment_note: document.getElementById("ofAdjustmentNote").value.trim() || null,
     status: document.getElementById("ofStatus").value,
@@ -934,13 +969,14 @@ async function saveOrderEdit(id) {
     payment_amount_2: Number(document.getElementById("ofPay2Amount").value) || null,
     observations: document.getElementById("ofObs").value.trim() || null,
   };
+  if (!payload.extras.length && !orderExtrasList(old).length) delete payload.extras; // nada a gravar: não exige a coluna nova
   if (document.getElementById("ofProductWrap").dataset.lines === "1" && payload.order_type !== "delivery") {
     const eItems = collectEncItems();
     if (!eItems.length) { alert("Adicione ao menos um item com quantidade e valor unitário."); return; }
     payload.items = eItems;
   }
   const { error } = await sb.from("orders").update(payload).eq("id", id);
-  if (error) { console.error(error); alert("Não foi possível salvar as alterações."); return; }
+  if (error) { console.error(error); alert("Não foi possível salvar as alterações." + (/extras/.test(error.message || "") ? "\n\nRode o script add_melhorias_v3.sql no Supabase (coluna dos adicionais)." : "")); return; }
   document.getElementById("orderFormArea").innerHTML = "";
   await loadOrders(document.getElementById("adminMain"));
 }
@@ -976,7 +1012,7 @@ function renderProductsTable(main) {
                 <td>${p.image_url ? `<img class="img-thumb" src="${p.image_url}" alt="Foto do produto ${escapeHtml(p.name || "")}" onerror="this.style.display='none'">` : ""}</td>
                 <td>${p.name}</td>
                 <td>${p.category === "brigadeiro" ? "Brigadeiro" : p.category === "geladinho" ? "Geladinho" : "Delivery"}</td>
-                <td>${fmt(p.price)}</td>
+                <td>${p.promo_active && Number(p.promo_price) > 0 ? `<s class="adm-old-price">${fmt(p.price)}</s> <b class="adm-promo-price">${fmt(p.promo_price)}</b> <span class="adm-promo-chip">Promoção</span>` : fmt(p.price)}</td>
                 <td><label class="ds-toggle sm" title="${p.active ? "Ativo — clique para desativar" : "Inativo — clique para ativar"}"><input type="checkbox" ${p.active ? "checked" : ""} onchange="toggleProductActive('${p.id}', this.checked)"><span></span></label></td>
                 <td>
                   <button class="btn btn-outline btn-sm" onclick="openProductForm('${p.id}')">Editar</button>
@@ -1020,10 +1056,25 @@ function openProductForm(id) {
             <option value="geladinho" ${p && p.category === "geladinho" ? "selected" : ""}>Geladinho</option>
           </select>
         </label>`}
-        <label>Preço (R$)<input id="pfPrice" type="number" step="0.10" value="${p ? p.price : ""}"></label>
+        <label>Preço (R$)<input id="pfPrice" type="number" step="0.10" value="${p ? p.price : ""}" oninput="promoFormUpdate()"></label>
         <label>Ordem de exibição<input id="pfSort" type="number" value="${p ? p.sort_order : 0}"></label>
       </div>
       <label style="display:block;margin-top:10px">Descrição<textarea id="pfDesc" rows="2">${p ? p.description || "" : ""}</textarea></label>
+
+      <div class="promo-box">
+        <div class="promo-head">
+          <strong>Promoção</strong>
+          <label class="promo-switch"><span>Promoção ativa?</span>
+            <select id="pfPromoActive" onchange="promoFormUpdate()">
+              <option value="0" ${p && p.promo_active ? "" : "selected"}>NÃO</option>
+              <option value="1" ${p && p.promo_active ? "selected" : ""}>SIM</option>
+            </select>
+          </label>
+        </div>
+        <label>Preço promocional (R$)<input id="pfPromoPrice" type="number" step="0.01" min="0" value="${p && p.promo_price != null ? p.promo_price : ""}" oninput="promoFormUpdate()"></label>
+        <p class="hint" style="margin:6px 0 0">Opcional. O preço original é sempre mantido; ao desativar, o site volta a usá-lo. O preço promocional precisa ser menor que o original.</p>
+        <div id="pfPromoPreview" class="promo-preview"></div>
+      </div>
 
       <p class="photo-upload-label" style="margin-top:14px">Quantas fotos o produto tem?</p>
       <input type="hidden" id="pfPhotoCount" value="${p && p.image_url_2 ? 2 : 1}">
@@ -1062,8 +1113,18 @@ function openProductForm(id) {
       </div>
     </div>
   `;
+  promoFormUpdate();
 }
 
+function promoFormUpdate() {
+  const box = document.getElementById("pfPromoPreview"); if (!box) return;
+  const on = document.getElementById("pfPromoActive").value === "1";
+  const price = parseFloat(document.getElementById("pfPrice").value) || 0;
+  const promo = parseFloat(document.getElementById("pfPromoPrice").value);
+  if (!on) { box.innerHTML = ""; return; }
+  if (!(promo > 0) || !(promo < price)) { box.innerHTML = `<span class="promo-err">Informe um preço promocional maior que zero e menor que ${fmt(price)}.</span>`; return; }
+  box.innerHTML = `<span class="promo-prev-label">Como aparece no site:</span> <s>${fmt(price)}</s> <b>${fmt(promo)}</b>`;
+}
 function imageSetting(p, key, fallback) {
   const value = Number(p?.[key]);
   return Number.isFinite(value) ? value : fallback;
@@ -1375,7 +1436,16 @@ async function handlePhotoUpload(inputEl, targetFieldId) {
 }
 
 async function saveProduct(id) {
+  const promoActive = document.getElementById("pfPromoActive")?.value === "1";
+  const promoRaw = document.getElementById("pfPromoPrice")?.value;
+  const promoPrice = promoRaw === "" || promoRaw == null ? null : Math.round(parseFloat(promoRaw) * 100) / 100;
+  const priceNow = parseFloat(document.getElementById("pfPrice").value) || 0;
+  if (promoPrice != null && !(promoPrice > 0)) { alert("O preço promocional precisa ser maior que zero."); return; }
+  if (promoActive && (promoPrice == null || !(promoPrice < priceNow))) { alert("Com a promoção ativa, o preço promocional precisa ser maior que zero e menor que o preço original (" + fmt(priceNow) + ")."); return; }
+  if (promoPrice != null && !(promoPrice < priceNow)) { alert("O preço promocional precisa ser menor que o preço original."); return; }
   const payload = {
+    promo_active: promoActive,
+    promo_price: promoPrice,
     name: document.getElementById("pfName").value.trim(),
     category: document.getElementById("pfCategory").value,
     price: parseFloat(document.getElementById("pfPrice").value) || 0,
@@ -1392,7 +1462,7 @@ async function saveProduct(id) {
     active: document.getElementById("pfActive").checked,
   };
   const { error: pErr } = id ? await sb.from("products").update(payload).eq("id", id) : await sb.from("products").insert(payload);
-  if (pErr) { console.error(pErr); alert("Não foi possível salvar: " + (pErr.message || "") + (payload.category === "delivery" ? "\n\nRode o script add_delivery_estoque.sql no Supabase." : "")); return; }
+  if (pErr) { console.error(pErr); alert("Não foi possível salvar: " + (pErr.message || "") + (/promo_/.test(pErr.message || "") ? "\n\nRode o script add_melhorias_v3.sql no Supabase." : "") + (payload.category === "delivery" ? "\n\nRode o script add_delivery_estoque.sql no Supabase." : "")); return; }
   document.getElementById("productFormArea").innerHTML = "";
   await loadProducts(document.getElementById("adminMain"));
 }
@@ -1443,7 +1513,8 @@ function renderCustomersTable(main) {
     </div>
     <div class="admin-card" style="padding:14px 18px;margin-bottom:12px">
       <strong>Regra do Clube Fidelidade</strong>
-      <div style="margin-top:4px;color:var(--muted);font-size:13px">Cada R$ 1,00 em pedido entregue = 1 ponto. Clique em um cliente para ver dados, compras, pontos e resgates.</div>
+      <div style="margin-top:4px;color:var(--muted);font-size:13px">Cada R$ 1,00 em pedido de delivery entregue = 1 ponto (encomendas não pontuam). Clique em um cliente para ver dados, compras, pontos e resgates.</div>
+      <div id="loyaltyTotalClients" class="loyalty-total">Total de clientes fidelidade: <strong>${all.length}</strong></div>
     </div>
     ${!admin.data.movesOk ? `<div class="error-box">Para ver o histórico de pontos, rode o script <strong>add_melhorias_v2.sql</strong> no Supabase.</div>` : ""}
     <div class="admin-card">
@@ -3125,6 +3196,10 @@ async function loadPrecificacao(main) {
   if (iErr) throw iErr;
   if (rErr) throw rErr;
   admin.data.pricings = pricings || [];
+  // custos adicionais (manuais) — carregados à parte; se o SQL add_melhorias_v3.sql ainda não rodou, a precificação segue funcionando
+  const ex = await sb.from("pricing_extra_costs").select("*").order("created_at", { ascending: true });
+  admin.data.pcExtrasOk = !ex.error;
+  admin.data.pricings.forEach(pr => { pr.pricing_extra_costs = ex.error ? [] : (ex.data || []).filter(e => e.pricing_id === pr.id); });
   admin.data.ingredients = ingredients || [];
   admin.data.recipes = recipes || [];
   renderPrecificacaoList(main);
@@ -3151,8 +3226,12 @@ function pricingItemCost(item) {
   const unitCost = r.yield_qty > 0 ? totalCost / r.yield_qty : 0;
   return unitCost * Number(item.quantity);
 }
+function pricingExtrasCost(pricing) {
+  return (pricing.pricing_extra_costs || []).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+}
+// custo base = ingredientes/receitas + custos adicionais manuais (o % de custos variáveis incide sobre o total)
 function pricingBaseCost(pricing) {
-  return (pricing.pricing_items || []).reduce((s, it) => s + pricingItemCost(it), 0);
+  return (pricing.pricing_items || []).reduce((s, it) => s + pricingItemCost(it), 0) + pricingExtrasCost(pricing);
 }
 
 /* Margem de lucro = lucro ÷ preço de venda × 100 (nunca sobre o custo) */
@@ -3168,8 +3247,85 @@ function fmtPct(v) { return v == null ? "—" : v.toLocaleString("pt-BR", { mini
 function marginColor(v) { return v == null ? "var(--muted)" : v < 0 ? "#B23434" : "#2E7D46"; }
 function pricingLiveUpdate(pricingId) {
   const p = admin.data.pricings.find(x => x.id === pricingId); const box = document.getElementById("pcLive"); if (!p || !box) return;
-  const m = pricingMetrics(pricingBaseCost(p), document.getElementById("pcProducedQty").value, document.getElementById("pcVariablePct").value, document.getElementById("pcMarkupPct").value, document.getElementById("pcManualPrice").value);
+  const g = id => document.getElementById(id).value;
+  const m = pricingMetrics(pricingBaseCost(p), g("pcProducedQty"), g("pcVariablePct"), g("pcMarkupPct"), g("pcManualPrice"));
   box.innerHTML = pricingResultHtml(m);
+  const co = document.getElementById("pcCallout"); if (co) co.innerHTML = pricingCalloutInner(p, g("pcProducedQty"), g("pcVariablePct"), g("pcMarkupPct"), g("pcManualPrice"));
+  (p.pricing_items || []).forEach(it => { const c = document.getElementById("piCost-" + it.id); if (c) c.textContent = fmt(pricingItemCost(it)); });
+  const tot = document.getElementById("pcItemsTotal"); if (tot) tot.textContent = fmt((p.pricing_items || []).reduce((t, it) => t + pricingItemCost(it), 0));
+  const et = document.getElementById("pcExtrasTotal"); if (et) et.textContent = fmt(pricingExtrasCost(p));
+}
+function pricingCalloutInner(p, produced, varPct, markPct, manual) {
+  const items = (p.pricing_items || []).reduce((t, it) => t + pricingItemCost(it), 0);
+  const extras = pricingExtrasCost(p);
+  const base = items + extras;
+  const vp = Number(varPct) || 0, mp = Number(markPct) || 0, qty = Number(produced) || 0;
+  const adjusted = base * (1 + vp / 100);
+  const unitCost = qty > 0 ? adjusted / qty : 0;
+  const sale = unitCost * (1 + mp / 100);
+  const profit = sale - unitCost;
+  const man = manual !== "" && manual != null && Number(manual) > 0 ? Number(manual) : null;
+  return `Custo dos ingredientes/receitas: <strong>${fmt(items)}</strong><br>
+    ${(p.pricing_extra_costs || []).length ? `Custos adicionais: <strong>${fmt(extras)}</strong><br>Custo base (ingredientes + adicionais): <strong>${fmt(base)}</strong><br>` : ""}
+    Custos variáveis (${vp}%): <strong>${fmt(base * vp / 100)}</strong><br>
+    Custo total ajustado: <strong>${fmt(adjusted)}</strong><br>
+    Quantidade produzida: <strong>${qty}</strong><br>
+    Custo unitário: <strong>${fmt(unitCost)}</strong><br>
+    <span style="font-size:15px">Preço de venda (markup de ${mp}% sobre o custo): <strong style="color:var(--pink)">${fmt(sale)}</strong></span><br>
+    Lucro por unidade (com markup): <strong>${fmt(profit)}</strong>
+    ${man ? `
+      <hr style="border:none;border-top:1px solid var(--border);margin:10px 0">
+      <span style="font-size:15px">Preço de venda que <u>você</u> definiu: <strong style="color:var(--pink)">${fmt(man)}</strong></span><br>
+      Lucro por unidade com esse preço: <strong style="color:${(man - unitCost) < 0 ? "#B23434" : "#2E7D46"}">${fmt(man - unitCost)}</strong>
+      ${man < unitCost ? `<br><span style="color:#B23434">⚠️ Esse preço está abaixo do custo unitário — você estaria vendendo no prejuízo.</span>` : ""}
+    ` : ""}`;
+}
+/* edição direta da quantidade de um item já adicionado: recalcula na hora e salva ao sair do campo */
+function pricingQtyInput(itemId, pricingId, el) {
+  const p = admin.data.pricings.find(x => x.id === pricingId); const it = p && (p.pricing_items || []).find(x => x.id === itemId); if (!it) return;
+  const v = Number(el.value);
+  if (!(v > 0)) return; // enquanto digita valor inválido, não recalcula
+  it.quantity = v;
+  pricingLiveUpdate(pricingId);
+}
+async function pricingQtySave(itemId, pricingId, el) {
+  const p = admin.data.pricings.find(x => x.id === pricingId); const it = p && (p.pricing_items || []).find(x => x.id === itemId); if (!it) return;
+  const v = Number(el.value);
+  if (!(v > 0)) { alert("Informe uma quantidade maior que zero."); el.value = it.savedQty ?? it.quantity; it.quantity = Number(el.value); pricingLiveUpdate(pricingId); return; }
+  const { error } = await sb.from("pricing_items").update({ quantity: v }).eq("id", itemId);
+  if (error) { console.error(error); alert("Não foi possível salvar a quantidade."); return; }
+  it.quantity = v; it.savedQty = v;
+  pricingLiveUpdate(pricingId);
+}
+/* custos adicionais (manuais) da precificação */
+async function addPricingExtra(pricingId) {
+  const d = document.getElementById("peDesc"), a = document.getElementById("peAmount");
+  const desc = d.value.trim(), amount = Math.round((Number(a.value) || 0) * 100) / 100;
+  if (!desc || !(amount > 0)) { alert("Informe a descrição e um valor maior que zero."); return; }
+  const { data, error } = await sb.from("pricing_extra_costs").insert({ pricing_id: pricingId, description: desc, amount }).select().single();
+  if (error) { console.error(error); alert("Não foi possível adicionar o custo." + (/pricing_extra_costs/.test(error.message || "") ? "\n\nRode o script add_melhorias_v3.sql no Supabase." : "")); return; }
+  const p = admin.data.pricings.find(x => x.id === pricingId); p.pricing_extra_costs = [...(p.pricing_extra_costs || []), data];
+  openPricingDetail(pricingId);
+}
+async function savePricingExtra(extraId, pricingId) {
+  const p = admin.data.pricings.find(x => x.id === pricingId); const e = (p.pricing_extra_costs || []).find(x => x.id === extraId); if (!e) return;
+  const desc = document.getElementById("peD-" + extraId).value.trim(), amount = Math.round((Number(document.getElementById("peA-" + extraId).value) || 0) * 100) / 100;
+  if (!desc || !(amount > 0)) { alert("Informe a descrição e um valor maior que zero."); document.getElementById("peD-" + extraId).value = e.description; document.getElementById("peA-" + extraId).value = e.amount; pricingLiveUpdate(pricingId); return; }
+  const { error } = await sb.from("pricing_extra_costs").update({ description: desc, amount }).eq("id", extraId);
+  if (error) { console.error(error); alert("Não foi possível salvar o custo."); return; }
+  e.description = desc; e.amount = amount; pricingLiveUpdate(pricingId);
+}
+function pricingExtraInput(extraId, pricingId) {
+  const p = admin.data.pricings.find(x => x.id === pricingId); const e = (p.pricing_extra_costs || []).find(x => x.id === extraId); if (!e) return;
+  const v = Number(document.getElementById("peA-" + extraId).value);
+  if (v >= 0) { e.amount = v; pricingLiveUpdate(pricingId); }
+}
+async function removePricingExtra(extraId, pricingId) {
+  if (!confirm("Excluir este custo adicional?")) return;
+  const { error } = await sb.from("pricing_extra_costs").delete().eq("id", extraId);
+  if (error) { console.error(error); alert("Não foi possível excluir."); return; }
+  const p = admin.data.pricings.find(x => x.id === pricingId); p.pricing_extra_costs = (p.pricing_extra_costs || []).filter(x => x.id !== extraId);
+  openPricingDetail(pricingId);
 }
 function pricingResultHtml(m) {
   return `<div class="stat-grid" style="margin:0">
@@ -3269,12 +3425,13 @@ function openPricingDetail(pricingId) {
             <tr>
               <td>${it.item_type === "ingredient" ? "Ingrediente" : "Receita"}</td>
               <td>${it.item_type === "ingredient" ? (it.ingredients?.name || "—") : (it.recipes?.name || "—")}</td>
-              <td>${it.quantity} ${it.item_type === "ingredient" ? (it.ingredients?.unit || "") : (it.recipes?.yield_unit || "")}</td>
-              <td>${fmt(pricingItemCost(it))}</td>
+              <td style="white-space:nowrap"><input type="number" class="pc-qty-input" step="0.001" min="0" value="${it.quantity}" aria-label="Quantidade de ${escapeHtml(it.item_type === "ingredient" ? (it.ingredients?.name || "") : (it.recipes?.name || ""))}" oninput="pricingQtyInput('${it.id}','${pricingId}',this)" onchange="pricingQtySave('${it.id}','${pricingId}',this)"> <small>${it.item_type === "ingredient" ? (it.ingredients?.unit || "") : (it.recipes?.yield_unit || "")}</small></td>
+              <td id="piCost-${it.id}">${fmt(pricingItemCost(it))}</td>
               <td><button class="btn btn-outline btn-sm" onclick="removePricingItem('${it.id}', '${pricingId}')">Remover</button></td>
             </tr>
           `).join("")}
         </tbody>
+        <tfoot><tr><td colspan="3" style="text-align:right;font-weight:700">Subtotal ingredientes/receitas</td><td id="pcItemsTotal" style="font-weight:700">${fmt((p.pricing_items || []).reduce((t, it) => t + pricingItemCost(it), 0))}</td><td></td></tr></tfoot>
       </table>
 
       <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
@@ -3295,6 +3452,27 @@ function openPricingDetail(pricingId) {
         <button class="btn btn-pink btn-sm" onclick="addPricingItem('${pricingId}')">+ Adicionar item</button>
       </div>
 
+      <div class="pc-extras" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+        <p style="margin:0 0 4px"><strong>Custos adicionais</strong></p>
+        <p class="hint" style="margin:0 0 8px">Custos manuais (embalagem, gás, mão de obra…), sem ligação com ingredientes ou receitas. Entram no custo total desta precificação.</p>
+        ${admin.data.pcExtrasOk === false ? `<div class="error-box">Para usar custos adicionais, rode o script <strong>add_melhorias_v3.sql</strong> no Supabase.</div>` : `
+        ${(p.pricing_extra_costs || []).length ? `<table><thead><tr><th>Descrição</th><th>Valor (R$)</th><th></th></tr></thead><tbody>
+          ${p.pricing_extra_costs.map(e => `<tr>
+            <td><input type="text" id="peD-${e.id}" value="${escapeHtml(e.description || "")}" onchange="savePricingExtra('${e.id}','${pricingId}')" style="width:100%"></td>
+            <td><input type="number" step="0.01" min="0" id="peA-${e.id}" value="${e.amount}" oninput="pricingExtraInput('${e.id}','${pricingId}')" onchange="savePricingExtra('${e.id}','${pricingId}')" style="width:110px"></td>
+            <td><button class="btn btn-outline btn-sm" onclick="removePricingExtra('${e.id}','${pricingId}')">Excluir</button></td></tr>`).join("")}
+        </tbody><tfoot><tr><td style="text-align:right;font-weight:700">Total dos custos adicionais</td><td id="pcExtrasTotal" style="font-weight:700">${fmt(pricingExtrasCost(p))}</td><td></td></tr></tfoot></table>` : `<p class="hint" style="margin:0 0 8px">Nenhum custo adicional.</p>`}
+        <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px">
+          <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;color:var(--muted)">Descrição
+            <input type="text" id="peDesc" placeholder="Ex: Embalagem" style="border:1.5px solid var(--border);border-radius:10px;padding:9px 11px;min-width:200px">
+          </label>
+          <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;color:var(--muted)">Valor (R$)
+            <input type="number" step="0.01" min="0" id="peAmount" style="border:1.5px solid var(--border);border-radius:10px;padding:9px 11px;width:110px">
+          </label>
+          <button class="btn btn-pink btn-sm" onclick="addPricingExtra('${pricingId}')">+ Adicionar custo adicional</button>
+        </div>`}
+      </div>
+
       <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
         <div class="form-grid">
           <label>Quantidade produzida<input type="number" step="0.01" id="pcProducedQty" oninput="pricingLiveUpdate('${pricingId}')" value="${p.produced_qty}"></label>
@@ -3305,20 +3483,7 @@ function openPricingDetail(pricingId) {
         <button class="btn btn-outline btn-sm" style="margin-top:10px" onclick="savePricingCalc('${pricingId}')">Recalcular e salvar</button>
 
         <div id="pcLive" style="margin-top:16px">${pricingResultHtml(pricingMetrics(base, p.produced_qty, p.variable_pct, p.markup_pct, p.manual_sale_price))}</div>
-        <div class="callout" style="margin-top:16px">
-          Custo dos ingredientes/receitas: <strong>${fmt(base)}</strong><br>
-          Custos variáveis (${variablePct}%): <strong>${fmt(base * variablePct / 100)}</strong><br>
-          Custo total ajustado: <strong>${fmt(adjusted)}</strong><br>
-          Quantidade produzida: <strong>${p.produced_qty}</strong><br>
-          Custo unitário: <strong>${fmt(unitCost)}</strong><br>
-          <span style="font-size:15px">Preço de venda (markup de ${markupPct}% sobre o custo): <strong style="color:var(--pink)">${fmt(sale)}</strong></span><br>
-          Lucro por unidade (com markup): <strong>${fmt(profit)}</strong>
-          ${p.manual_sale_price ? `
-            <hr style="border:none;border-top:1px solid var(--border);margin:10px 0">
-            <span style="font-size:15px">Preço de venda que <u>você</u> definiu: <strong style="color:var(--pink)">${fmt(p.manual_sale_price)}</strong></span><br>
-            Lucro por unidade com esse preço: <strong style="color:${(p.manual_sale_price - unitCost) < 0 ? "#B23434" : "#2E7D46"}">${fmt(p.manual_sale_price - unitCost)}</strong>
-            ${p.manual_sale_price < unitCost ? `<br><span style="color:#B23434">⚠️ Esse preço está abaixo do custo unitário — você estaria vendendo no prejuízo.</span>` : ""}
-          ` : ""}
+        <div class="callout" id="pcCallout" style="margin-top:16px">${pricingCalloutInner(p, p.produced_qty, p.variable_pct, p.markup_pct, p.manual_sale_price)}
         </div>
       </div>
 
@@ -3565,9 +3730,11 @@ function openEventForm(eventId, duplicateFrom) {
         <label class="span-2">Descrição (opcional)<textarea id="evDescription" rows="4" placeholder="Pode usar Enter pra separar em tópicos/parágrafos">${e ? escapeHtml(e.description || "") : ""}</textarea></label>
         <label class="span-2">Observação (opcional)<input type="text" id="evNote" value="${e ? e.note || "" : ""}"></label>
         <label class="span-2">Avisar no Dashboard com quantos dias de antecedência? (opcional)<input type="number" min="0" id="evRemind" value="${e && e.remind_days != null ? e.remind_days : ""}" placeholder="Ex: 15 (deixe vazio para não avisar)"></label>
-        ${!eventId ? `<label class="span-2">Repetir também nestes dias (opcional)<input type="text" id="evRepeatDates" placeholder="Ex: 2026-09-20, 2026-09-27, 2026-10-04"></label>` : ""}
+        ${!eventId ? `<div class="span-2"><span class="rp-label">Repetir também nestes dias (opcional)</span>
+          <input type="hidden" id="evRepeatDates" value="">
+          <div id="evRepeatPicker" class="rp-box"></div></div>` : ""}
       </div>
-      ${!eventId ? `<p class="hint">Coloque outras datas separadas por vírgula, no formato AAAA-MM-DD, se quiser criar o mesmo evento em vários dias de uma vez.</p>` : ""}
+      ${!eventId ? `<p class="hint">Clique nos dias do calendário para repetir o mesmo evento em vários dias de uma vez. Clique de novo para tirar.</p>` : ""}
       <div style="display:flex;gap:8px;margin-top:12px">
         <button class="btn btn-pink" onclick="saveEvent(${eventId ? `'${eventId}'` : "null"})">Salvar</button>
         ${e && !isDuplicate ? `<button class="btn btn-outline" onclick="openEventForm(null, '${e.id}')">Duplicar</button>` : ""}
@@ -3576,8 +3743,48 @@ function openEventForm(eventId, duplicateFrom) {
       </div>
     </div>
   `;
+  if (!eventId) rpInit();
 }
 
+/* calendário visual para escolher os dias de repetição (preenche #evRepeatDates com AAAA-MM-DD, ...) */
+const rpState = { sel: [], year: 0, month: 0 };
+function rpIso(y, m, d) { return `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`; }
+function rpInit() {
+  const main = document.getElementById("evDate") ? document.getElementById("evDate").value : "";
+  const base = main ? new Date(main + "T00:00:00") : new Date();
+  rpState.sel = []; rpState.year = base.getFullYear(); rpState.month = base.getMonth();
+  const ed = document.getElementById("evDate"); if (ed) ed.addEventListener("change", () => { const v = ed.value; if (v) { const d = new Date(v + "T00:00:00"); rpState.year = d.getFullYear(); rpState.month = d.getMonth(); rpState.sel = rpState.sel.filter(x => x !== v); } rpRender(); });
+  rpRender();
+}
+function rpToggle(iso) {
+  const main = document.getElementById("evDate").value;
+  if (iso === main) return;
+  const i = rpState.sel.indexOf(iso);
+  if (i >= 0) rpState.sel.splice(i, 1); else rpState.sel.push(iso);
+  rpRender();
+}
+function rpNav(delta) {
+  const d = new Date(rpState.year, rpState.month + delta, 1);
+  rpState.year = d.getFullYear(); rpState.month = d.getMonth(); rpRender();
+}
+function rpRender() {
+  const box = document.getElementById("evRepeatPicker"); if (!box) return;
+  const main = document.getElementById("evDate").value;
+  rpState.sel.sort();
+  document.getElementById("evRepeatDates").value = rpState.sel.join(", ");
+  const first = new Date(rpState.year, rpState.month, 1), days = new Date(rpState.year, rpState.month + 1, 0).getDate();
+  const names = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+  let cells = "";
+  for (let i = 0; i < first.getDay(); i++) cells += `<span class="rp-cell rp-empty"></span>`;
+  for (let d = 1; d <= days; d++) {
+    const iso = rpIso(rpState.year, rpState.month, d);
+    const cls = iso === main ? "rp-main" : rpState.sel.includes(iso) ? "rp-on" : "";
+    cells += `<button type="button" class="rp-cell ${cls}" ${iso === main ? 'title="Data principal do evento" aria-disabled="true"' : ""} aria-pressed="${rpState.sel.includes(iso)}" onclick="rpToggle('${iso}')">${d}</button>`;
+  }
+  box.innerHTML = `<div class="rp-head"><button type="button" class="btn btn-outline btn-sm" onclick="rpNav(-1)" aria-label="Mês anterior">‹</button><strong>${names[rpState.month]} ${rpState.year}</strong><button type="button" class="btn btn-outline btn-sm" onclick="rpNav(1)" aria-label="Próximo mês">›</button></div>
+    <div class="rp-grid">${["D", "S", "T", "Q", "Q", "S", "S"].map(n => `<span class="rp-dow">${n}</span>`).join("")}${cells}</div>
+    <div class="rp-chips">${rpState.sel.length ? rpState.sel.map(d => `<span class="rp-chip">${d.split("-").reverse().join("/")}<button type="button" aria-label="Remover ${d}" onclick="rpToggle('${d}')">✕</button></span>`).join("") : `<span class="hint" style="margin:0">Nenhum dia extra selecionado.</span>`}</div>`;
+}
 async function saveEvent(eventId) {
   const basePayload = {
     event_time: document.getElementById("evTime").value || null,
@@ -3601,7 +3808,7 @@ async function saveEvent(eventId) {
     const extraDates = repeatField && repeatField.value.trim()
       ? repeatField.value.split(",").map(d => d.trim()).filter(Boolean)
       : [];
-    const allDates = [mainDate, ...extraDates];
+    const allDates = [...new Set([mainDate, ...extraDates])];
     const rows = allDates.map(d => ({ ...basePayload, event_date: d }));
     const { error } = await sb.from("production_events").insert(rows);
     if (error) { console.error(error); alert("Não foi possível salvar o evento: " + (error.message || JSON.stringify(error))); return; }

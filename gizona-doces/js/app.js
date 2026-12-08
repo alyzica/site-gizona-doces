@@ -828,7 +828,7 @@ function productCard(o) {
         ${o.badge ? `<span class="best-badge">★ ${o.badge}</span>` : ""}
         <strong class="pc-title">${o.name}</strong>
         ${o.desc ? `<p class="pc-desc">${o.desc}</p>` : ""}
-        <span class="pc-price">${fmt(o.price)}</span>
+        ${o.oldPrice ? `<span class="pc-price-wrap"><span class="pc-promo-tag">Promoção</span><s class="pc-price-old">${fmt(o.oldPrice)}</s><span class="pc-price pc-price-promo">${fmt(o.price)}</span></span>` : `<span class="pc-price">${fmt(o.price)}</span>`}
       </div>
     </div>
     <div class="pc-bottom">
@@ -904,7 +904,12 @@ async function loadDeliveryCatalog() {
   try {
     const hadItems = Object.keys(state.delivery).length > 0;
     const [{ data, error }] = await Promise.all([sb.rpc("delivery_catalog"), loadDeliveryStatus()]);
-    state.deliveryCatalog = error ? [] : (data || []);
+    state.deliveryCatalog = error ? [] : (data || []).map(p => {
+      // promoção: o preço efetivo (usado no carrinho, checkout e pedido) passa a ser o promocional; o original fica em orig_price
+      const promo = Number(p.promo_price);
+      if (promo > 0 && promo < Number(p.price)) return { ...p, orig_price: Number(p.price), price: promo };
+      return p;
+    });
     if (hadItems && deliveryClosed()) { state.delivery = {}; state.bagNotice = "O delivery foi fechado e os itens de delivery saíram da sua sacola."; }
     // remove do carrinho o que acabou ou passou do estoque
     Object.keys(state.delivery).forEach(id => {
@@ -945,8 +950,9 @@ function renderDeliveryList() {
         const qty = state.delivery[p.id] || 0;
         const out = p.stock <= 0;
         return productCard({
-          name: p.name, desc: p.description, price: Number(p.price), photos: [p.image_url],
+          name: p.name, desc: p.description, price: Number(p.price), oldPrice: p.orig_price || 0, photos: [p.image_url, p.image_url_2].filter(Boolean),
           scale: Number(p.image_scale) || 1, x: Number(p.image_position_x) || 50, y: Number(p.image_position_y) || 50,
+          scale2: Number(p.image2_scale) || 1, x2: Number(p.image2_position_x) || 50, y2: Number(p.image2_position_y) || 50,
           out, badge: p.best_seller && !out ? "Mais vendido" : "", qty,
           minus: `changeDelivery('${p.id}', -1)`, minusOff: !qty,
           plus: `changeDelivery('${p.id}', 1)`, plusOff: out || qty >= p.stock,
@@ -2115,13 +2121,15 @@ setInterval(refreshDelivery, 20000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshDelivery(); });
 
 /* ---------------- Init ---------------- */
+// nunca deixa a tela branca: se o banco/login demorar, segue em frente após o tempo limite
+const _initTimeout = (p, ms) => Promise.race([p, new Promise(res => setTimeout(res, ms))]);
 (async function init() {
   try {
-    await auth_init();
+    await _initTimeout(auth_init(), 5000);
   } catch (e) {
     console.error("Erro ao verificar login:", e);
   }
-  await loadProductsFromDB();
+  try { await _initTimeout(loadProductsFromDB(), 5000); } catch (e) { console.error("Erro ao carregar produtos:", e); }
   loadSiteMedia().then(() => { if (state.step === "category" && state.orderTab === "encomendas") { renderCategory(); decorateScreen(); } });
   if (auth.session && auth.customer) {
     syncOrderCustomerFromProfile();
